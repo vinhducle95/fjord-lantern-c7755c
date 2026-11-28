@@ -36,7 +36,7 @@ def pick_scoreboard(con, px, bench):
             monthly.append(d)
     out = {}
     idx = px.index
-    for h, label in ((21, "1 tháng"), (63, "3 tháng"), (126, "6 tháng"), (252, "12 tháng")):
+    for h, label in ((21, "1 month"), (63, "3 months"), (126, "6 months"), (252, "12 months")):
         res = {s: [] for s in range(1, 6)}
         for d in monthly:
             i0 = idx.searchsorted(pd.Timestamp(d))
@@ -88,18 +88,18 @@ def mark_ideas(con, prov, day, px, cfg):
         why = None
         if kind == "daily":
             if chg >= cfg.get("daily_take_profit", 0.5):
-                why = f"chốt lời +{cfg.get('daily_take_profit', 0.5) * 100:.0f}%"
+                why = f"take profit +{cfg.get('daily_take_profit', 0.5) * 100:.0f}%"
             elif chg <= -cfg.get("daily_stop_loss", 0.5):
-                why = f"cắt lỗ -{cfg.get('daily_stop_loss', 0.5) * 100:.0f}%"
+                why = f"stop loss -{cfg.get('daily_stop_loss', 0.5) * 100:.0f}%"
             elif held >= cfg.get("daily_max_hold_days", 14):
-                why = "hết thời gian giữ"
+                why = "max hold time reached"
             elif dte <= 7:
-                why = "sắp hết hạn"
+                why = "near expiry"
         else:
             if dte <= cfg.get("leap_exit_days_before_expiry", 90):
-                why = "còn 90 ngày tới hạn"
+                why = "90 days to expiry"
             elif held >= cfg.get("leap_max_hold_days", 365):
-                why = "giữ đủ 12 tháng"
+                why = "held 12 months"
         if why:
             con.execute("UPDATE ideas SET status='closed', exit_date=?, exit_price=?, exit_reason=? WHERE id=?",
                         (day, m, why, iid))
@@ -159,7 +159,7 @@ def monthly_leaps(con, prov, day, leap_list, cfg):
         if L["delta"] < 0.6 or L["ticker"] in held or L["mid"] <= 0:
             continue
         qty = round(budget / (L["mid"] * 100), 4)
-        if add_idea(con, day, "leap", L["ticker"], L, f"Radar {L['score']:.0f} điểm, delta {L['delta']}", qty):
+        if add_idea(con, day, "leap", L["ticker"], L, f"Radar score {L['score']:.0f}, delta {L['delta']}", qty):
             n += 1
             held.add(L["ticker"])
         if n == 2:

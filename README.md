@@ -1,12 +1,12 @@
 # Stock Radar
 
-Chạy tự động trên GitHub mỗi ngày sau giờ đóng cửa (2:35 PM giờ Pacific).
+Runs automatically on GitHub every weekday after the market close (2:35 PM Pacific).
 
-- **Báo cáo:** `https://<tên-github>.github.io/stock-radar/`
-- **Radar dài hạn:** chấm điểm S&P 500 + Nasdaq-100 (đà tăng, xu hướng, chất lượng, tăng trưởng, định giá, rủi ro)
-- **LEAP gợi ý:** call ≥ 12 tháng, delta 0.75 và 0.50, cho các mã điểm cao + watchlist
-- **Option play hằng ngày:** call/put 3–7 tuần theo kiểu "chỉnh về EMA20 trong xu hướng"
-- **Mọi đề xuất được khóa giá lúc đưa ra** và theo dõi bằng giá thật: ví LEAP ảo, ví option play, danh mục Top 10 vs SPY, bảng chấm điểm theo hạng sao
-- Sửa watchlist / ngân sách / luật chốt lời trong `config.json`
+- **Report:** `https://<your-github-username>.github.io/stock-radar/`
+- **Long-term radar:** scores the S&P 500 + Nasdaq-100 (momentum, trend, quality, growth, valuation, risk)
+- **LEAP ideas:** calls ≥ 12 months out, delta 0.75 and 0.50, for high-scoring tickers + your watchlist
+- **Daily option plays:** calls/puts 3–7 weeks out, "pullback to the EMA20 inside a trend" style
+- **Every idea is price-locked when issued** and tracked against real prices: virtual LEAP wallet, option play wallet, Top 10 portfolio vs SPY, scoreboard by star rank
+- Edit the watchlist / budget / take-profit rules in `config.json`
 
-Không phải lời khuyên đầu tư. Option có thể mất 100% tiền bỏ vào.
+Not investment advice. Options can lose 100% of the money put in.

@@ -30,10 +30,10 @@ def stars(n):
     return "<span class='star'>" + "★" * int(n) + "</span><span class='muted'>" + "★" * (5 - int(n)) + "</span>"
 
 
-def line_chart(series, labels=("Danh mục", "SPY"), colors=("#3ddc97", "#8b98a3")):
+def line_chart(series, labels=("Portfolio", "SPY"), colors=("#3ddc97", "#8b98a3")):
     """series: list of (label, a, b)."""
     if len(series) < 2:
-        return "<p class='muted'>Biểu đồ sẽ hiện sau vài ngày dữ liệu.</p>"
+        return "<p class='muted'>The chart will appear after a few days of data.</p>"
     W, H, P = 900, 220, 36
     vals = [v for _, a, b in series for v in (a, b)]
     lo, hi = min(vals), max(vals)
@@ -52,8 +52,8 @@ def line_chart(series, labels=("Danh mục", "SPY"), colors=("#3ddc97", "#8b98a3
 
 
 def radar_table(rad, rows):
-    h = ("<tr><th>#</th><th>Mã</th><th style='text-align:left'>Tên / ngành</th><th>Giá</th><th>Hạng</th><th>Điểm</th><th>1 năm</th>"
-         "<th>So MA200</th><th>Từ đỉnh</th><th>P/E tới</th><th>Tăng DT</th><th>ROE</th><th>Đà · Xu hướng · Chất lượng · Tăng trưởng · Giá trị · Rủi ro</th></tr>")
+    h = ("<tr><th>#</th><th>Ticker</th><th style='text-align:left'>Name / sector</th><th>Price</th><th>Rank</th><th>Score</th><th>1 yr</th>"
+         "<th>vs MA200</th><th>From high</th><th>Fwd P/E</th><th>Rev growth</th><th>ROE</th><th>Momentum · Trend · Quality · Growth · Value · Risk</th></tr>")
     body = ""
     for i, t in enumerate(rows, 1):
         if t not in rad.index:
@@ -80,38 +80,38 @@ def build(con, cfg, rad, px, plays, leap_list, day):
         for p in plays:
             col = "var(--green)" if p["right"] == "call" else "var(--red)"
             cards += (f"<div class='play'><div><b style='color:{col}'>{e(p['ticker'])} {'CALL' if p['right'] == 'call' else 'PUT'}</b> "
-                      f"${p['strike']:g} · hết hạn {p['expiry']} ({p['days']} ngày)</div>"
-                      f"<div class='big'>${p['mid']:.2f} <span class='muted'>/ hợp đồng ${p['cost']:,}</span></div>"
-                      f"<div class='muted'>delta {p['delta']:+.2f} · IV {p['iv'] * 100:.0f}% · hòa vốn ${p['breakeven']:,.2f} "
-                      f"({pct(p['move_needed'])} khi đáo hạn) · OI {p['oi']:,} · spread {p['spread_pct']}%</div>"
-                      f"<div class='why'>{e(p['reason'])}{' · <span class=muted>đang theo dõi lệnh mở trước đó</span>' if p.get('already') else ''}</div></div>")
+                      f"${p['strike']:g} · expires {p['expiry']} ({p['days']} days)</div>"
+                      f"<div class='big'>${p['mid']:.2f} <span class='muted'>/ contract ${p['cost']:,}</span></div>"
+                      f"<div class='muted'>delta {p['delta']:+.2f} · IV {p['iv'] * 100:.0f}% · breakeven ${p['breakeven']:,.2f} "
+                      f"({pct(p['move_needed'])} at expiry) · OI {p['oi']:,} · spread {p['spread_pct']}%</div>"
+                      f"<div class='why'>{e(p['reason'])}{' · <span class=muted>tracking a position opened earlier</span>' if p.get('already') else ''}</div></div>")
         plays_html = f"<div class='plays'>{cards}</div>"
     else:
-        plays_html = "<p class='muted'>Hôm nay không có mã nào khớp điều kiện (hoặc hợp đồng không đủ thanh khoản).</p>"
-    rules = (f"Luật theo dõi: chốt lời +{cfg.get('daily_take_profit', .5) * 100:.0f}%, cắt lỗ −{cfg.get('daily_stop_loss', .5) * 100:.0f}%, "
-             f"tối đa {cfg.get('daily_max_hold_days', 14)} ngày hoặc khi còn 7 ngày tới hạn. Giá vào = giá giữa (mid) lúc đề xuất.")
+        plays_html = "<p class='muted'>No tickers matched the criteria today (or the contracts were not liquid enough).</p>"
+    rules = (f"Tracking rules: take profit +{cfg.get('daily_take_profit', .5) * 100:.0f}%, stop loss −{cfg.get('daily_stop_loss', .5) * 100:.0f}%, "
+             f"max {cfg.get('daily_max_hold_days', 14)} days, or when 7 days remain to expiry. Entry price = mid price at the time of the idea.")
     # ---- tracked ideas
     def ideas_table(kind, limit=40):
         rows = con.execute("""SELECT date,ticker,side,strike,expiry,entry,COALESCE(exit_price,last),status,exit_reason,qty,reason
                               FROM ideas WHERE kind=? ORDER BY date DESC, id DESC LIMIT ?""", (kind, limit)).fetchall()
         if not rows:
-            return "<p class='muted'>Chưa có vị thế nào.</p>"
+            return "<p class='muted'>No positions yet.</p>"
         b = ""
         for d, t, side, k, ex, en, now, st, why, q, rs in rows:
             ch = (now / en - 1) if en else 0
             b += (f"<tr><td>{d}</td><td><b>{e(t)}</b> {'C' if side == 'call' else 'P'} {k:g}</td><td>{ex}</td><td>{q:g}</td>"
                   f"<td>${en:.2f}</td><td>${now:.2f}</td><td>{pct(ch, 0)}</td><td>{money((now - en) * 100 * q)}</td>"
-                  f"<td class='muted'>{'đang mở' if st == 'open' else e(why or '')}</td></tr>")
-        return ("<div class='scroll'><table><tr><th>Ngày vào</th><th>Hợp đồng</th><th>Hết hạn</th><th>SL</th><th>Vào</th>"
-                f"<th>Hiện tại</th><th>%</th><th>Lời/lỗ</th><th>Trạng thái</th></tr>{b}</table></div>")
+                  f"<td class='muted'>{'open' if st == 'open' else e(why or '')}</td></tr>")
+        return ("<div class='scroll'><table><tr><th>Entry date</th><th>Contract</th><th>Expiry</th><th>Qty</th><th>Entry</th>"
+                f"<th>Now</th><th>%</th><th>P/L</th><th>Status</th></tr>{b}</table></div>")
 
     def stat_cards(kind, label):
         s = track.idea_stats(con, kind)
         if not s:
             return ""
-        win = "" if s["win"] is None else f"thắng {s['win']:.0f}% lệnh đã đóng · "
-        return (f"<div><span>{label}</span><b>{money(s['pl'])}</b><em>{s['n']} lệnh · {s['open']} đang mở · "
-                f"{win}vốn ${s['cost']:,.0f} · {s['ret']:+.1f}%</em></div>")
+        win = "" if s["win"] is None else f"{s['win']:.0f}% of closed trades won · "
+        return (f"<div><span>{label}</span><b>{money(s['pl'])}</b><em>{s['n']} trades · {s['open']} open · "
+                f"{win}cost ${s['cost']:,.0f} · {s['ret']:+.1f}%</em></div>")
 
     # ---- LEAP ideas
     lrows = ""
@@ -120,28 +120,28 @@ def build(con, cfg, rad, px, plays, leap_list, day):
                   f"<td>{L['expiry']}</td><td>${L['strike']:g}</td><td>{L['delta']:.2f}</td><td>${L['mid']:.2f}</td>"
                   f"<td>${L['cost']:,}</td><td>${L['breakeven']:,.2f}</td><td>{pct(L['move_needed'])}</td>"
                   f"<td>{L['extrinsic_pct_yr']:.1f}%</td><td>{L['leverage']}×</td><td>{L['iv'] * 100:.0f}%</td><td>{L['spread_pct']}%</td></tr>")
-    leap_html = ("<div class='scroll'><table><tr><th>Mã</th><th>Điểm</th><th>Giá CP</th><th>Hết hạn</th><th>Strike</th><th>Delta</th>"
-                 "<th>Giá</th><th>1 HĐ</th><th>Hòa vốn</th><th>Cần tăng</th><th>Phí thời gian/năm</th><th>Đòn bẩy</th><th>IV</th>"
-                 f"<th>Spread</th></tr>{lrows}</table></div>") if lrows else "<p class='muted'>Không lấy được chuỗi quyền chọn hôm nay.</p>"
+    leap_html = ("<div class='scroll'><table><tr><th>Ticker</th><th>Score</th><th>Stock price</th><th>Expiry</th><th>Strike</th><th>Delta</th>"
+                 "<th>Price</th><th>1 contract</th><th>Breakeven</th><th>Move needed</th><th>Time premium/yr</th><th>Leverage</th><th>IV</th>"
+                 f"<th>Spread</th></tr>{lrows}</table></div>") if lrows else "<p class='muted'>Could not fetch the options chain today.</p>"
     # ---- portfolio
     pr = con.execute("SELECT date, value, bench FROM portfolio WHERE name='radar_top' ORDER BY date").fetchall()
     port_html = line_chart([(d, v, b) for d, v, b in pr], ("Radar Top 10", bench)) if pr else ""
     if pr:
         hold = json.loads(con.execute("SELECT holdings FROM portfolio WHERE name='radar_top' ORDER BY date DESC LIMIT 1").fetchone()[0])
         port_html = (f"<div class='kpis'><div><span>Radar Top {cfg.get('portfolio_top_n', 10)}</span><b>${pr[-1][1]:,.0f}</b>"
-                     f"<em>{pct(pr[-1][1] / pr[0][1] - 1)} từ {pr[0][0]}</em></div><div><span>{bench} cùng số vốn</span>"
-                     f"<b>${pr[-1][2]:,.0f}</b><em>{pct(pr[-1][2] / pr[0][2] - 1)}</em></div><div><span>Đang giữ</span>"
-                     f"<b style='font-size:15px'>{', '.join(hold)}</b><em>cân bằng lại đầu mỗi tháng</em></div></div>" + port_html)
+                     f"<em>{pct(pr[-1][1] / pr[0][1] - 1)} since {pr[0][0]}</em></div><div><span>{bench} same capital</span>"
+                     f"<b>${pr[-1][2]:,.0f}</b><em>{pct(pr[-1][2] / pr[0][2] - 1)}</em></div><div><span>Holding</span>"
+                     f"<b style='font-size:15px'>{', '.join(hold)}</b><em>rebalanced at the start of each month</em></div></div>" + port_html)
     # ---- scoreboard
     sb, nsnap = track.pick_scoreboard(con, px, bench)
     sb_rows = ""
     for h, g in sb.items():
-        cells = "".join(f"<td>{'—' if not g[s] else pct(g[s][0] / 100) + f' <span class=muted>({g[s][1]:.0f}% thắng · n={g[s][2]})</span>'}</td>"
+        cells = "".join(f"<td>{'—' if not g[s] else pct(g[s][0] / 100) + f' <span class=muted>({g[s][1]:.0f}% win · n={g[s][2]})</span>'}</td>"
                         for s in (5, 4, 3, 2, 1))
         sb_rows += f"<tr><td>{h}</td>{cells}</tr>"
-    sb_html = (f"<div class='scroll'><table><tr><th>Sau</th><th>★★★★★</th><th>★★★★</th><th>★★★</th><th>★★</th><th>★</th></tr>{sb_rows}</table></div>"
-               f"<p class='note'>Mỗi ô = lời/lỗ trung bình <b>hơn hoặc kém {bench}</b> của các mã ở hạng đó, tính từ ảnh chụp đầu mỗi tháng "
-               f"(đang có {nsnap}). Bảng tự đầy dần; cần ≥ 12 tháng mới đáng tin.</p>")
+    sb_html = (f"<div class='scroll'><table><tr><th>After</th><th>★★★★★</th><th>★★★★</th><th>★★★</th><th>★★</th><th>★</th></tr>{sb_rows}</table></div>"
+               f"<p class='note'>Each cell = average gain/loss <b>vs {bench}</b> for tickers at that rank, measured from the snapshot at the start of each month "
+               f"({nsnap} so far). The table fills in over time; it needs 12+ months to be trustworthy.</p>")
     # ---- backtest
     bt = track.backtest_price_only(px, bench)
     bt_html = ""
@@ -149,16 +149,16 @@ def build(con, cfg, rad, px, plays, leap_list, day):
         yrs = len(bt) / 12
         cagr = bt[-1][1] ** (1 / yrs) - 1 if yrs else 0
         bc = bt[-1][2] ** (1 / yrs) - 1 if yrs else 0
-        bt_html = (f"<div class='kpis'><div><span>Top 20 đà + xu hướng</span><b>{pct(bt[-1][1] - 1, 0)}</b><em>{pct(cagr)}/năm</em></div>"
-                   f"<div><span>{bench}</span><b>{pct(bt[-1][2] - 1, 0)}</b><em>{pct(bc)}/năm</em></div></div>"
-                   + line_chart([(m, a * 100, b * 100) for m, a, b in bt], ("Top 20 (giá 1 → 100)", bench))
-                   + "<p class='note'>Chỉ dùng giá (đà 12-1 tháng + trên MA200), mua đầu tháng giữ 1 tháng. Dùng danh sách mã <b>hiện tại</b> "
-                     "nên kết quả bị phóng đại (những mã từng tệ đã bị loại khỏi chỉ số không có mặt). Chỉ để tham khảo, không phải bằng chứng.</p>")
+        bt_html = (f"<div class='kpis'><div><span>Top 20 momentum + trend</span><b>{pct(bt[-1][1] - 1, 0)}</b><em>{pct(cagr)}/yr</em></div>"
+                   f"<div><span>{bench}</span><b>{pct(bt[-1][2] - 1, 0)}</b><em>{pct(bc)}/yr</em></div></div>"
+                   + line_chart([(m, a * 100, b * 100) for m, a, b in bt], ("Top 20 (price 1 → 100)", bench))
+                   + "<p class='note'>Price only (12-1 month momentum + above MA200), buy at the start of the month and hold 1 month. Uses the <b>current</b> list of tickers, "
+                     "so results are inflated (past losers have already dropped out of the index and are missing). For reference only, not proof.</p>")
     top = list(rad.index[: cfg.get("radar_show", 40)])
     watch = [t for t in cfg.get("watchlist", []) if t in rad.index]
-    stat = "".join(x for x in (stat_cards("daily", "Option play hằng ngày (1 HĐ mỗi lệnh)"),
-                               stat_cards("leap", f"Ví LEAP (${cfg.get('leap_monthly_budget', 2000):,}/tháng)")) if x)
-    page = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    stat = "".join(x for x in (stat_cards("daily", "Daily option plays (1 contract per trade)"),
+                               stat_cards("leap", f"LEAP wallet (${cfg.get('leap_monthly_budget', 2000):,}/month)")) if x)
+    page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stock Radar</title>
 <style>
 :root{{--bg:#07090b;--panel:#0d1116;--line:#1b2127;--fg:#d7dee4;--muted:#7d8a95;--green:#3ddc97;--amber:#f5a524;--red:#ff6b5b}}
@@ -179,24 +179,24 @@ td.bars{{text-align:left}}td.bars i{{display:inline-block;width:9px;margin-right
 .legend{{display:flex;gap:14px;margin-top:6px;font-size:12px}}.legend i{{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}}
 </style></head><body><main>
 <h1>STOCK RADAR</h1>
-<div class="muted">Dữ liệu tới phiên {day} · cập nhật {sdb.now_str()} · {len(rad):,} mã được chấm điểm</div>
-<p class="warn">Công cụ nghiên cứu cá nhân, không phải lời khuyên đầu tư. Option có thể mất 100% tiền bỏ vào. Mọi đề xuất bên dưới được
-<b>khóa giá lúc đưa ra</b> và theo dõi bằng giá thật về sau — xem bảng chấm điểm trước khi tin bất kỳ tín hiệu nào.</p>
+<div class="muted">Data through the {day} session · updated {sdb.now_str()} · {len(rad):,} tickers scored</div>
+<p class="warn">Personal research tool, not investment advice. Options can lose 100% of the money put in. Every idea below is
+<b>price-locked when issued</b> and tracked against real prices afterward — check the scoreboard before trusting any signal.</p>
 <div class="kpis">{stat}</div>
-<h2>Option play hôm nay · 3–7 tuần</h2>{plays_html}<p class="note">{e(rules)}</p>
-<h2>Theo dõi option play</h2>{ideas_table('daily')}
-<h2>LEAP gợi ý · call ≥ 12 tháng cho các mã điểm cao</h2>{leap_html}
-<p class="note">Delta 0.75 ≈ "thay cổ phiếu" (ít phí thời gian, đi gần như cổ phiếu); delta 0.50 rẻ hơn, đòn bẩy cao hơn, dễ mất trắng hơn.
-"Phí thời gian/năm" = phần giá không phải giá trị nội tại, chia cho số năm — càng thấp càng tốt. ⭐ = mã trong watchlist.</p>
-<h2>Ví LEAP ảo · mỗi tháng mua 2 LEAP tốt nhất</h2>{ideas_table('leap')}
-<h2>Radar dài hạn · top {len(top)}</h2>{radar_table(rad, top)}
-<h2>Watchlist của bạn</h2>{radar_table(rad, watch)}
-<p class="note">Điểm 0–100 = xếp hạng trong toàn bộ S&amp;P 500 + Nasdaq-100: đà tăng 12 tháng (25%), xu hướng so MA200 (15%),
-chất lượng ROE/biên lợi nhuận (20%), tăng trưởng doanh thu/lợi nhuận (20%), định giá P/E tới &amp; PEG (10%), rủi ro biến động/sụt giảm (10%).
+<h2>Today's option plays · 3–7 weeks</h2>{plays_html}<p class="note">{e(rules)}</p>
+<h2>Option play tracking</h2>{ideas_table('daily')}
+<h2>LEAP ideas · calls ≥ 12 months for high-scoring tickers</h2>{leap_html}
+<p class="note">Delta 0.75 ≈ "stock replacement" (little time premium, moves almost like the stock); delta 0.50 is cheaper, more leveraged, and easier to lose entirely.
+"Time premium/yr" = the part of the price that is not intrinsic value, divided by years to expiry — lower is better. ⭐ = ticker on your watchlist.</p>
+<h2>Virtual LEAP wallet · buys the 2 best LEAPs each month</h2>{ideas_table('leap')}
+<h2>Long-term radar · top {len(top)}</h2>{radar_table(rad, top)}
+<h2>Your watchlist</h2>{radar_table(rad, watch)}
+<p class="note">Score 0–100 = rank across the whole S&amp;P 500 + Nasdaq-100: 12-month momentum (25%), trend vs MA200 (15%),
+quality ROE/profit margin (20%), revenue/earnings growth (20%), valuation forward P/E &amp; PEG (10%), volatility/drawdown risk (10%).
 ★★★★★ = top 5%.</p>
-<h2>Danh mục ảo Radar Top 10 vs {bench}</h2>{port_html}
-<h2>Chấm điểm radar · các hạng sao có thật sự thắng {bench}?</h2>{sb_html}
-<h2>Kiểm tra lại quá khứ (chỉ dùng giá)</h2>{bt_html}
+<h2>Virtual Radar Top 10 portfolio vs {bench}</h2>{port_html}
+<h2>Radar scoreboard · do the star ranks really beat {bench}?</h2>{sb_html}
+<h2>Backtest (price only)</h2>{bt_html}
 </main></body></html>"""
     path = os.path.join(OUT, "latest.html")
     with open(path, "w", encoding="utf-8") as f:

@@ -73,7 +73,7 @@ def daily_setups(rad, n=5):
     bear["right"], bear["strength"] = "put", -bear.mom_6 + (100 - bear.score) / 200
     both = pd.concat([bull.nlargest(n, "strength"), bear.nlargest(max(1, n // 2), "strength")])
     both["reason"] = [
-        (f"Xu hướng tăng (trên MA200, +{x.mom_6 * 100:.0f}% 6 tháng) chỉnh về EMA20, RSI {x.rsi:.0f}" if x.right == "call"
-         else f"Xu hướng giảm (dưới MA200, {x.mom_6 * 100:.0f}% 6 tháng) hồi lên EMA20, RSI {x.rsi:.0f}")
+        (f"Uptrend (above MA200, +{x.mom_6 * 100:.0f}% over 6 months) pulled back to EMA20, RSI {x.rsi:.0f}" if x.right == "call"
+         else f"Downtrend (below MA200, {x.mom_6 * 100:.0f}% over 6 months) bounced up to EMA20, RSI {x.rsi:.0f}")
         for x in both.itertuples()]
     return both
