@@ -6,6 +6,7 @@ from html import escape as e
 
 import pandas as pd
 
+import paper
 import sdb
 import track
 
@@ -114,7 +115,7 @@ GLOSSARY = [
      "It uses today's list of stocks, so firms that failed in the past are missing and results look better than real life would have. Treat it as a sanity check, not proof."),
     ("Tracking and testing", "spy", "SPY",
      "A fund that tracks the S&P 500. It is the yardstick: a strategy is only interesting if it beats just owning SPY.", ""),
-]
+] + paper.GLOSSARY
 G = {k: (lab, short, more) for _, k, lab, short, more in GLOSSARY}
 
 
@@ -275,6 +276,7 @@ def build(con, cfg, rad, px, plays, leap_list, day):
                 f"<span class='dir'>{term('call' if call else 'put', 'Call: bet on a rise' if call else 'Put: bet on a fall')}</span></header>"
                 f"<p class='plain'>Pays off if {e(p['ticker'])} finishes <b>{verb} ${p['breakeven']:,.2f}</b> by <b>{nice_date(p['expiry'])}</b>.</p>"
                 f"<dl class='facts'>{fx}</dl><p class='why'>{e(p['reason'])}</p>{already}"
+                f"<div class='acts'><button type='button' class='rh-pill sm trade' data-c='{e(p['contract'])}'>Trade this</button></div>"
                 f"<details><summary>More contract details</summary><table class='kv'>{more}</table></details></article>")
 
     if plays:
@@ -295,12 +297,12 @@ def build(con, cfg, rad, px, plays, leap_list, day):
         lrows += (f"<tr{' class=more-row' if lcount >= 12 else ''}><td class='l'><b>{e(L['ticker'])}</b>{wl}</td><td>{score_pill(L['score'])}</td><td class='l'>{chip}</td>"
                   f"<td>${L['underlying']:,.2f}</td><td>{nice_date(L['expiry'])}</td><td>${L['strike']:,g}</td><td>${L['cost']:,}</td>"
                   f"<td>${L['breakeven']:,.2f}</td><td>{pct(L['move_needed'])}</td><td>{L['delta']:.2f}</td><td>{L['leverage']}×</td>"
-                  f"<td>{L['extrinsic_pct_yr']:.1f}%</td><td>{L['iv'] * 100:.0f}%</td><td>{L['spread_pct']}%</td></tr>")
+                  f"<td>{L['extrinsic_pct_yr']:.1f}%</td><td>{L['iv'] * 100:.0f}%</td><td>{L['spread_pct']}%</td><td><button type='button' class='rh-pill sm trade' data-c='{e(L['contract'])}'>Trade</button></td></tr>")
         lcount += 1
     lhead = ("<th class='l'>Stock</th><th>" + term("score", "Score") + "</th><th class='l'>" + term("style") + "</th><th>Stock price</th><th>" +
              term("expiry", "Expires") + "</th><th>" + term("strike") + "</th><th>" + term("cost", "Cost per contract") + "</th><th>" +
              term("breakeven") + "</th><th>" + term("move") + "</th><th>" + term("delta") + "</th><th>" + term("leverage") + "</th><th>" +
-             term("timepremium", "Time premium/yr") + "</th><th>" + term("iv", "IV") + "</th><th>" + term("spread") + "</th>")
+             term("timepremium", "Time premium/yr") + "</th><th>" + term("iv", "IV") + "</th><th>" + term("spread") + "</th><th></th>")
     more_btn = (f"<button type='button' class='btn ghost showall' data-target='leaps' data-n='{lcount}'>Show all {lcount} options</button>" if lcount > 12 else "")
     leap_html = (f"<div class='collapsed' id='leaps-wrap'>{tbl(lhead, lrows, 'leaps')}{more_btn}</div>" if lrows else
                  "<div class='empty'><b>No long-dated options available.</b><span>The options data could not be fetched today. It will retry on the next run.</span></div>")
@@ -421,7 +423,7 @@ def build(con, cfg, rad, px, plays, leap_list, day):
         gl += "</dl>"
     glossary_json = json.dumps({k: [lab, short] for _, k, lab, short, _m in GLOSSARY}, ensure_ascii=False).replace("</", "<\\/")
 
-    tabs = (("today", "Today"), ("positions", "My positions"), ("radar", "Radar"), ("performance", "Performance"))
+    tabs = (("today", "Today"), ("trade", "Paper trading"), ("radar", "Radar"), ("performance", "Performance"), ("positions", "Track record"))
     nav = "".join(f"<button type='button' class='tab' role='tab' data-tab='{k}' aria-controls='p-{k}'>{v}</button>" for k, v in tabs)
 
     p_today = (section("Short-term option ideas", "Bets that play out over the next few weeks. Each card says what has to happen for it to pay off.", plays_html) +
@@ -446,10 +448,12 @@ def build(con, cfg, rad, px, plays, leap_list, day):
     p_perf = (section("Radar Top 10 portfolio", f"What would have happened if you held the ten top-ranked stocks, compared with just holding {term('spy', bench)}.", port_html) +
               section("Do the star ranks work?", "The honest test: did higher-ranked stocks actually beat the market afterwards?", sb_html) +
               section("Backtest on past prices", "A replay of a simple version of the idea on history.", bt_html))
+    p_trade = ("<div id='rh-root'><p class='rh-empty'>Loading the paper account. This needs JavaScript turned on.</p></div>")
     panels = "".join(f"<section class='panel' id='p-{k}' role='tabpanel' data-panel='{k}'>{c}</section>"
-                     for k, c in (("today", p_today), ("positions", p_pos), ("radar", p_radar), ("performance", p_perf)))
+                     for k, c in (("today", p_today), ("trade", p_trade), ("radar", p_radar), ("performance", p_perf), ("positions", p_pos)))
+    pdata = json.dumps(paper.build_data(con, day, plays, leap_list), separators=(",", ":")).replace("</", "<\\/")
 
-    page = (TEMPLATE.replace("__CSS__", CSS).replace("__JS__", JS).replace("__GLOSS__", glossary_json)
+    page = (TEMPLATE.replace("__CSS__", CSS + paper.CSS).replace("__JS__", JS).replace("__PJS__", paper.JS).replace("__PDATA__", pdata).replace("__GLOSS__", glossary_json)
             .replace("__LEAD__", lead).replace("__DAY__", e(nice_date(day, True))).replace("__UPDATED__", e(nice_stamp(sdb.now_str())))
             .replace("__TILES__", hero_tiles).replace("__NAV__", nav).replace("__PANELS__", panels).replace("__GUIDE__", gl))
     path = os.path.join(OUT, "latest.html")
@@ -488,16 +492,17 @@ TEMPLATE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
   <div class="gb">
     <div class="start"><h3>How to use this page</h3><ol>
       <li><b>Today</b> shows the short-term option ideas that qualified at the last close, and a list of long-dated ones.</li>
-      <li><b>My positions</b> follows every past idea with pretend money, so you can see whether the ideas worked.</li>
+      <li><b>Paper trading</b> is a practice account that looks like Robinhood. Set your own starting cash, buy and sell the ideas, and test different methods in the Strategy lab.</li>
       <li><b>Radar</b> ranks about 500 large US stocks. Sort, search, and use the stars for a quick shortlist.</li>
-      <li><b>Performance</b> answers the honest question: do the rankings actually beat just owning the market?</li></ol>
+      <li><b>Performance</b> answers the honest question: do the rankings actually beat just owning the market?</li>
+      <li><b>Track record</b> follows every idea the radar itself issued, with fixed pretend money, so you can see whether they worked.</li></ol>
       <p class="note">Nothing here places a trade or touches real money. The page only reports, and you decide what to do with it.</p></div>
     <input id="gq" type="search" placeholder="Search the glossary, for example delta" aria-label="Search the glossary">
     <p id="gnone" class="muted" hidden>Nothing matches that. Try a shorter word.</p>
     <div id="gl">__GUIDE__</div>
   </div>
 </aside>
-<script>var GL=__GLOSS__;</script><script>__JS__</script></body></html>"""
+<script>var GL=__GLOSS__;var PD=__PDATA__;</script><script>__JS__</script><script>__PJS__</script></body></html>"""
 
 CSS = """
 :root{--bg:#f4f6f8;--panel:#fff;--ink:#17212c;--muted:#5b6978;--line:#dce2e9;--soft:#eef2f6;--acc:#2354d4;--acc-ink:#fff;--pos:#12775a;--neg:#b3261e;--warn:#8a5300;--warnbg:#fff4de;
