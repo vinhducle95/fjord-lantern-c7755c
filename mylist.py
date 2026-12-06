@@ -126,7 +126,7 @@ def _card(t, r, n_all, rad_all, setup, held, h):
 def render(con, cfg, rad_all, custom, px_cols, h, my_setups, repo=None):
     """HTML for the My list tab."""
     e, sec = h["e"], h["section"]
-    repo = repo or os.environ.get("GITHUB_REPOSITORY") or "vinhducle95/stock-radar"
+    repo = repo or os.environ.get("GITHUB_REPOSITORY") or "vinhducle95/fjord-lantern-c7755c"
     got = [t for t in custom if t in rad_all.index]
     miss = [t for t in custom if t not in rad_all.index]
     setups = {}
