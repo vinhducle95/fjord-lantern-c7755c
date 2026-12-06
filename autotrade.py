@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS auto_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, op
   right TEXT, expiry TEXT, strike REAL, qty INTEGER, entry REAL, underlying REAL, pop REAL, reason TEXT,
   status TEXT DEFAULT 'open', last REAL, last_date TEXT, peak REAL, miss INTEGER DEFAULT 0,
   close_date TEXT, exit REAL, exit_reason TEXT, pl REAL, UNIQUE(open_date, contract));
+CREATE TABLE IF NOT EXISTS auto_marks (trade_id INTEGER, date TEXT, mid REAL, PRIMARY KEY(trade_id, date));
 CREATE TABLE IF NOT EXISTS auto_equity (date TEXT PRIMARY KEY, cash REAL, positions REAL, equity REAL, bench REAL,
   n_open INTEGER);
 """
@@ -47,6 +48,10 @@ def K(cfg, key):
 
 def init(con):
     con.executescript(SCHEMA)
+    # trades opened before price history was kept: their one known price is the opening day's
+    con.execute("""INSERT OR IGNORE INTO auto_marks SELECT id, open_date, last FROM auto_trades
+                   WHERE last_date = open_date AND last IS NOT NULL
+                   AND id NOT IN (SELECT trade_id FROM auto_marks)""")
     con.commit()
 
 
@@ -143,9 +148,11 @@ def run(con, prov, rad, px, cfg, day):
                            last_date=?, peak=?, miss=? WHERE id=?""",
                         (day, fill, why, pl, mid, day, peak, tr["miss"], tr["id"]))
             closed += 1
+            con.execute("INSERT OR REPLACE INTO auto_marks VALUES(?,?,?)", (tr["id"], day, mid))
         else:
             con.execute("UPDATE auto_trades SET last=?, last_date=?, peak=?, miss=? WHERE id=?",
                         (mid, day, peak, tr["miss"], tr["id"]))
+            con.execute("INSERT OR REPLACE INTO auto_marks VALUES(?,?,?)", (tr["id"], day, mid))
 
     # ---- 2. open today's new positions
     n_open = con.execute("SELECT COUNT(*) FROM auto_trades WHERE status='open'").fetchone()[0]
@@ -189,10 +196,11 @@ def run(con, prov, rad, px, cfg, day):
         note = (f"{s.reason}. Estimated {pop * 100:.0f}% chance to finish in profit; "
                 f"needs {'+' if move > 0 else '−'}{abs(move) * 100:.1f}% from today by {c['expiry']}.")
         try:
-            con.execute("""INSERT INTO auto_trades(open_date,ticker,contract,right,expiry,strike,qty,entry,underlying,pop,
+            cur = con.execute("""INSERT INTO auto_trades(open_date,ticker,contract,right,expiry,strike,qty,entry,underlying,pop,
                            reason,last,last_date,peak) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (day, t, c["contract"], s.right, c["expiry"], c["strike"], qty, entry, float(s.price), pop,
                          note, c["mid"], day, c["mid"]))
+            con.execute("INSERT OR REPLACE INTO auto_marks VALUES(?,?,?)", (cur.lastrowid, day, c["mid"]))
         except Exception:  # same contract opened earlier today
             continue
         cash -= entry * 100 * qty
@@ -208,6 +216,9 @@ def run(con, prov, rad, px, cfg, day):
 
 
 # ------------------------------------------------------------------------------------------------ report page
+import json
+
+
 def _setup(t):
     r = t["reason"]
     return "Downtrend bounce" if r.startswith("Downtrend") else "Uptrend pullback" if r.startswith("Uptrend") else "Top radar score"
@@ -215,6 +226,136 @@ def _setup(t):
 
 def _label(t):
     return f"{t['ticker']} ${t['strike']:g} {'Call' if t['right'] == 'call' else 'Put'}"
+
+
+
+CSS = """
+<style>
+#at-root .at-new{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:var(--warnbg);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-bottom:14px}
+#at-root .at-new[hidden]{display:none}
+#at-root .at-new .t{flex:1 1 320px;font-size:15px}
+#at-root .at-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+#at-root .at-bar .btn{padding:5px 12px}
+#at-root .at-bar .btn.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+#at-root .at-bar input{font:inherit;font-size:14px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);min-width:150px}
+#at-root .at-bar .n{color:var(--muted);font-size:13.5px;margin-left:auto}
+#at-root .linkish{font-weight:600;text-align:left;text-decoration:none;color:var(--ink)}
+#at-root .linkish:hover{color:var(--acc);text-decoration:underline}
+#at-root tr.fresh td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
+#at-root .badge{display:inline-block;font-size:11.5px;font-weight:600;border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px;background:var(--soft);color:var(--muted)}
+#at-root tr.fresh .badge.new{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+#at-root .badge.new{display:none}#at-root tr.fresh .badge.new{display:inline-block}
+#at-root details.rules{margin-top:6px}#at-root details.rules summary{cursor:pointer;font-weight:600}
+dialog.at-dlg{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:0;width:min(580px,94vw);max-height:90vh;box-shadow:var(--shadow)}
+dialog.at-dlg::backdrop{background:rgba(0,0,0,.5)}
+.at-dlg .in{padding:18px 20px 20px;overflow:auto;max-height:90vh}
+.at-dlg h3{font-size:22px;margin:0 0 2px}.at-dlg h4{margin:16px 0 4px;font-size:15px}
+.at-dlg .x{float:right}
+.at-dlg ul{margin:4px 0;padding-left:18px}.at-dlg li{margin:3px 0}
+.at-dlg .big{font-size:15.5px}
+.at-dlg svg{width:100%;height:auto;display:block;margin:6px 0}
+.at-dlg .ln{fill:none;stroke:var(--acc);stroke-width:2.2}.at-dlg .pt{fill:var(--acc)}
+.at-dlg .ref{stroke-width:1.2;stroke-dasharray:5 4}.at-dlg text{font-size:11.5px;fill:var(--muted)}
+.at-dlg table{width:100%;border-collapse:collapse;font-size:14px}.at-dlg td,.at-dlg th{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+.at-dlg td:first-child,.at-dlg th:first-child{text-align:left}
+</style>
+"""
+
+JS = """
+<script>(function(){
+var R=document.getElementById('at-root');if(!R)return;
+var D=JSON.parse(document.getElementById('at-data').textContent);
+var KEY='sr-auto-seen',seen=null;
+try{seen=localStorage.getItem(KEY)}catch(_){}
+function $(s,c){return (c||R).querySelector(s)}function $$(s,c){return [].slice.call((c||R).querySelectorAll(s))}
+function usd(x){return (x<0?'\\u2212':'')+'$'+Math.abs(Math.round(x)).toLocaleString('en-US')}
+function nd(s){var p=s.split('-'),m=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];return m[+p[1]-1]+' '+(+p[2])+', '+p[0]}
+var ban=$('#at-new');
+if(!seen){try{localStorage.setItem(KEY,D.latest)}catch(_){}}
+else if(seen<D.latest&&ban){
+  var b=0,s=0,base=D.start;
+  D.days.forEach(function(x){if(x[0]<=seen){base=x[3]}else{b+=x[1];s+=x[2]}});
+  var now=D.days[D.days.length-1][3],diff=now-base;
+  var parts=[];if(b)parts.push(b+' bought');if(s)parts.push(s+' sold');
+  $('#at-new-t').innerHTML='<b>Since you last looked ('+nd(seen)+'):</b> '+(parts.length?parts.join(', '):'no trades')+'. Account value is now <b>'+usd(now)+'</b>, '+(Math.round(diff)===0?'unchanged':(diff>0?'up ':'down ')+usd(Math.abs(diff)))+'.';
+  ban.hidden=false;
+  $$('tr[data-d]').forEach(function(r){if(r.dataset.d>seen)r.classList.add('fresh')});
+  $('#at-see').onclick=function(){$('#at-log').scrollIntoView({behavior:'smooth'})};
+  $('#at-ok').onclick=function(){ban.hidden=true;$$('tr.fresh').forEach(function(r){r.classList.remove('fresh')});try{localStorage.setItem(KEY,D.latest)}catch(_){}};
+}
+/* trade log filters */
+var flt='all',q=$('#at-q');
+function apply(){var n=0,text=(q.value||'').trim().toLowerCase();
+  $$('#at-log tr.ev').forEach(function(r){var ok=(flt==='all'||r.dataset.a===flt)&&(!text||r.dataset.q.indexOf(text)>-1);r.hidden=!ok;if(ok)n++});
+  $('#at-count').textContent=n+' of '+D.events+' entries'}
+$$('.at-f').forEach(function(b){b.onclick=function(){flt=b.dataset.f;$$('.at-f').forEach(function(x){x.classList.toggle('on',x===b)});apply()}});
+q.oninput=apply;apply();
+/* trade detail */
+var dlg=document.getElementById('at-dlg');
+R.addEventListener('click',function(ev){var t=ev.target.closest('[data-t]');if(!t)return;var tpl=document.getElementById('tpl-'+t.dataset.t);if(!tpl)return;
+  dlg.innerHTML='<div class="in"><button type="button" class="btn ghost x" id="at-x">Close</button>'+tpl.innerHTML+'</div>';
+  if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')});
+dlg.addEventListener('click',function(ev){if(ev.target===dlg||ev.target.id==='at-x'){dlg.close?dlg.close():dlg.removeAttribute('open')}});
+})();</script>
+"""
+
+
+def _price_chart(t, pts, cfg):
+    """Small SVG: what the contract was worth each day, with the buy price and the two sell lines."""
+    up = t["entry"] * (1 + K(cfg, "auto_take_profit"))
+    dn = t["entry"] * (1 - K(cfg, "auto_stop_loss"))
+    vals = [v for _, v in pts] + [up, dn, t["entry"]]
+    lo, hi = min(vals), max(vals)
+    pad = (hi - lo) * 0.08 or 0.1
+    lo, hi = lo - pad, hi + pad
+    W, H, L, R, T, B = 520, 170, 8, 112, 10, 22
+    n = len(pts)
+    X = lambda i: L + (W - L - R) * (i / (n - 1) if n > 1 else 0.5)
+    Y = lambda v: T + (H - T - B) * (1 - (v - lo) / (hi - lo))
+    svg = f"<svg viewBox='0 0 {W} {H}' role='img' aria-label='Price of the contract day by day'>"
+    for v, col, txt in ((up, "var(--pos)", f"Take profit ${up:.2f}"), (t["entry"], "var(--muted)", f"Paid ${t['entry']:.2f}"),
+                        (dn, "var(--neg)", f"Stop loss ${dn:.2f}")):
+        svg += (f"<line x1='{L}' x2='{W - R}' y1='{Y(v):.1f}' y2='{Y(v):.1f}' class='ref' stroke='{col}'/>"
+                f"<text x='{W - R + 6}' y='{Y(v) + 4:.1f}'>{txt}</text>")
+    if n > 1:
+        svg += "<polyline class='ln' points='" + " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, (_, v) in enumerate(pts)) + "'/>"
+    svg += "".join(f"<circle class='pt' r='3.5' cx='{X(i):.1f}' cy='{Y(v):.1f}'/>" for i, (_, v) in enumerate(pts))
+    svg += f"<text x='{L}' y='{H - 6}'>{pts[0][0][5:]}</text>"
+    if n > 1:
+        svg += f"<text x='{W - R}' y='{H - 6}' text-anchor='end'>{pts[-1][0][5:]}</text>"
+    return svg + "</svg>"
+
+
+def _detail(t, pts, cfg, h):
+    e, money, pct, nice = h["e"], h["money"], h["pct"], h["nice_date"]
+    qty, cost = t["qty"], t["entry"] * 100 * t["qty"]
+    right = t["right"]
+    be = t["strike"] + t["entry"] if right == "call" else t["strike"] - t["entry"]
+    up = t["entry"] * (1 + K(cfg, "auto_take_profit"))
+    dn = t["entry"] * (1 - K(cfg, "auto_stop_loss"))
+    latest = (dt.date.fromisoformat(t["open_date"]) + dt.timedelta(days=K(cfg, "auto_max_hold_days")))
+    latest = min(latest, dt.date.fromisoformat(t["expiry"]) - dt.timedelta(days=K(cfg, "auto_exit_days_before_expiry")))
+    if t["status"] == "closed":
+        status = f"Sold. {money(t['pl'])} ({pct(t['exit'] / t['entry'] - 1)})"
+    else:
+        status = f"Open. Now worth ${t['last']:.2f} per share, {pct(t['last'] / t['entry'] - 1)} vs what it paid"
+    steps = [f"<li><b>{nice(t['open_date'])}: bought</b> {qty} contract{'s' if qty != 1 else ''} at ${t['entry']:.2f} "
+             f"(${cost:,.0f} in total). The stock was ${t['underlying']:,.2f}.</li>"]
+    if t["status"] == "closed":
+        steps.append(f"<li><b>{nice(t['close_date'])}: sold</b> at ${t['exit']:.2f} (${t['exit'] * 100 * qty:,.0f}). "
+                     f"Reason: {e(t['exit_reason'])}.</li>")
+    else:
+        steps.append(f"<li><b>Still open.</b> It sells by itself, no later than about {nice(latest.isoformat())}.</li>")
+    rows = "".join(f"<tr><td>{nice(d)}</td><td>${v:.2f}</td><td>{pct(v / t['entry'] - 1)}</td></tr>" for d, v in reversed(pts))
+    return (f"<h3>{e(_label(t))}</h3><div class='muted'>Expires {nice(t['expiry'])}</div>"
+            f"<p class='big'><b>{status}</b></p>"
+            f"<h4>Why it was picked</h4><div>{e(t['reason'])}</div>"
+            f"<h4>What happened</h4><ul>{''.join(steps)}</ul>"
+            f"<h4>The plan</h4><div>Sells if the price reaches <b>${up:.2f}</b> (+{K(cfg, 'auto_take_profit') * 100:.0f}%) "
+            f"or drops to <b>${dn:.2f}</b> (−{K(cfg, 'auto_stop_loss') * 100:.0f}%). "
+            f"To make money at expiry the stock must finish {'above' if right == 'call' else 'below'} ${be:,.2f}.</div>"
+            f"<h4>Price of the contract, day by day</h4>{_price_chart(t, pts, cfg)}"
+            f"<table><thead><tr><th>Day</th><th>Worth</th><th>Change</th></tr></thead><tbody>{rows}</tbody></table>")
 
 
 def render(con, cfg, day, h):
@@ -225,18 +366,20 @@ def render(con, cfg, day, h):
     cols = [c[1] for c in con.execute("PRAGMA table_info(auto_trades)")]
     trades = [dict(zip(cols, r)) for r in con.execute("SELECT * FROM auto_trades ORDER BY open_date DESC, id DESC")]
     eq = con.execute("SELECT date, cash, positions, equity, bench, n_open FROM auto_equity ORDER BY date").fetchall()
-    rules = (f"<div class='note'><b>The rules it follows.</b> Each weekday it opens up to {K(cfg, 'auto_new_per_day')} new "
-             f"positions (never more than {K(cfg, 'auto_max_open')} open at once), about {K(cfg, 'auto_pct_per_trade') * 100:.0f}% "
-             f"of the account in each. It only looks at contracts that expire in {K(cfg, 'auto_min_days')} to {K(cfg, 'auto_max_days')} days, "
-             f"are liquid, and have a spread under {K(cfg, 'auto_max_spread')}%, and it picks the ones with the best estimated chance of "
-             f"finishing in profit. It sells at <b>+{K(cfg, 'auto_take_profit') * 100:.0f}%</b> (take profit), "
-             f"<b>−{K(cfg, 'auto_stop_loss') * 100:.0f}%</b> (stop loss), back at its entry price after a "
-             f"+{K(cfg, 'auto_lock_at') * 100:.0f}% peak, after {K(cfg, 'auto_max_hold_days')} days, or {K(cfg, 'auto_exit_days_before_expiry')} days "
-             f"before expiry. Buys pay half the bid/ask spread and sells give up half. Prices are once-a-day mid prices, so real "
-             f"trading would do a bit worse. It is an experiment for reference, not advice.</div>")
+    rules = (f"<details class='rules'><summary>The rules it follows</summary><div class='note'>Each weekday it opens up to "
+             f"{K(cfg, 'auto_new_per_day')} new positions (never more than {K(cfg, 'auto_max_open')} open at once), about "
+             f"{K(cfg, 'auto_pct_per_trade') * 100:.0f}% of the account in each. It only looks at contracts that expire in "
+             f"{K(cfg, 'auto_min_days')} to {K(cfg, 'auto_max_days')} days, are liquid, and have a spread under "
+             f"{K(cfg, 'auto_max_spread')}%, and it picks the ones with the best estimated chance of finishing in profit. It sells at "
+             f"<b>+{K(cfg, 'auto_take_profit') * 100:.0f}%</b> (take profit), <b>−{K(cfg, 'auto_stop_loss') * 100:.0f}%</b> (stop loss), "
+             f"back at its entry price after a +{K(cfg, 'auto_lock_at') * 100:.0f}% peak, after {K(cfg, 'auto_max_hold_days')} days, or "
+             f"{K(cfg, 'auto_exit_days_before_expiry')} days before expiry. Buys pay half the bid/ask spread and sells give up half. "
+             f"Prices are once-a-day mid prices, so real trading would do a bit worse. It is an experiment for reference, "
+             f"not advice.</div></details>")
+    sec = h["section"]
     if not eq:
-        return h["section"]("Auto trader", f"Starts with ${start_cash:,.0f} of pretend money and trades the radar's best short-term setups by itself.",
-                            "<div class='empty'><b>It starts on the next run.</b><span>The first trades appear after the next weekday update.</span></div>" + rules)
+        return sec("Auto trader", f"Starts with ${start_cash:,.0f} of pretend money and trades the radar's best short-term setups by itself.",
+                   "<div class='empty'><b>It starts on the next run.</b><span>The first trades appear after the next weekday update.</span></div>" + rules)
     d0, d1 = eq[0], eq[-1]
     ret = d1[3] / start_cash - 1
     bret = d1[4] / eq[0][4] - 1
@@ -257,39 +400,93 @@ def render(con, cfg, day, h):
              f"<span class='sub'>{money(open_pl)} on paper. Cash left: ${d1[1]:,.0f}</span></div></div>")
     chart = h["line_chart"]([(nice(d), eqv, b) for d, _, _, eqv, b, _ in eq], ("Auto trader", cfg.get("benchmark", "SPY")), "${:,.0f}")
 
-    def tick(t):
-        up = t["entry"] * (1 + K(cfg, "auto_take_profit"))
-        dn = t["entry"] * (1 - K(cfg, "auto_stop_loss"))
-        return up, dn
+    # ---- price history per trade, for the detail view
+    marks = {}
+    for tid, d, mid in con.execute("SELECT trade_id, date, mid FROM auto_marks ORDER BY date"):
+        marks.setdefault(tid, []).append((d, mid))
+    for t in trades:
+        pts = marks.get(t["id"]) or [(t["last_date"] or t["open_date"], t["last"] or t["entry"])]
+        marks[t["id"]] = pts
 
+    def link(t):
+        return f"<button type='button' class='linkish' data-t='{t['id']}'>{e(_label(t))}</button>"
+
+    # ---- open positions
     rows = ""
     for t in openp:
         pl = (t["last"] - t["entry"]) * 100 * t["qty"]
-        up, dn = tick(t)
-        rows += (f"<tr><td class='l' title='{e(t['reason'])}'><b>{e(_label(t))}</b><div class='muted'>{e(_setup(t))}</div></td>"
+        up, dn = t["entry"] * (1 + K(cfg, "auto_take_profit")), t["entry"] * (1 - K(cfg, "auto_stop_loss"))
+        rows += (f"<tr><td class='l'>{link(t)}<div class='muted'>{e(_setup(t))}</div></td>"
                  f"<td class='l'>{nice(t['open_date'])}</td><td>{nice(t['expiry'])}</td><td>{t['qty']}</td>"
                  f"<td>${t['entry']:.2f}</td><td>${t['last']:.2f}</td><td>{pct(t['last'] / t['entry'] - 1)}</td><td>{money(pl)}</td>"
-                 f"<td>{t['pop'] * 100:.0f}%</td><td class='l muted'>sell at ${up:.2f} or ${dn:.2f}</td></tr>")
+                 f"<td class='l muted'>sell at ${up:.2f} or ${dn:.2f}</td></tr>")
     open_html = (h["tbl"]("<th class='l'>Position</th><th class='l'>Opened</th><th>Expires</th><th>Contracts</th><th>Paid</th><th>Now</th>"
-                          "<th>Change</th><th>P/L</th><th>Win chance</th><th class='l'>Exit plan</th>", rows)
+                          "<th>Change</th><th>P/L</th><th class='l'>It sells at</th>", rows)
                  if rows else "<div class='empty'><b>Nothing open right now.</b><span>New positions appear when a setup qualifies.</span></div>")
-    rows = ""
-    for t in closed[:60]:
-        rows += (f"<tr><td class='l'><b>{e(_label(t))}</b></td><td class='l'>{nice(t['open_date'])}</td><td class='l'>{nice(t['close_date'])}</td><td>{t['qty']}</td>"
-                 f"<td>${t['entry']:.2f}</td><td>${t['exit']:.2f}</td><td>{pct(t['exit'] / t['entry'] - 1)}</td>"
-                 f"<td>{money(t['pl'])}</td><td class='l'>{e(t['exit_reason'])}</td></tr>")
-    closed_html = (h["tbl"]("<th class='l'>Position</th><th class='l'>Opened</th><th class='l'>Closed</th><th>Contracts</th><th>Paid</th><th>Sold</th>"
-                            "<th>Change</th><th>P/L</th><th class='l'>Why it sold</th>", rows)
-                   if rows else "<div class='empty'><b>No closed trades yet.</b><span>Trades close when an exit rule fires.</span></div>")
-    today_new = [t for t in trades if t["open_date"] == d1[0]]
-    new_html = ""
-    if today_new:
-        new_html = "<ul class='plain'>" + "".join(
-            f"<li><b>{e(_label(t))}</b>, {t['qty']} contract{'s' if t['qty'] != 1 else ''} at ${t['entry']:.2f} "
-            f"(${t['entry'] * 100 * t['qty']:,.0f}). {e(t['reason'])}</li>" for t in today_new) + "</ul>"
-    sec = h["section"]
-    return (sec("Auto trader", f"Starts with ${start_cash:,.0f} of pretend money and trades the radar's best short-term setups by itself. "
-                f"Last updated {nice(d1[0])}.", tiles + chart + rules)
-            + (sec("Opened on the latest run", "The picks with the best estimated chance of finishing in profit.", new_html) if new_html else "")
-            + sec("Open positions", "What it holds now and when it plans to sell.", open_html)
-            + sec("Closed trades", "Every sale with the reason, newest first.", closed_html))
+
+    # ---- trade log: every buy and sell in order, with the cash left after each
+    events = []
+    for t in trades:
+        events.append((t["open_date"], 1, t["id"], "buy", t))
+        if t["status"] == "closed":
+            events.append((t["close_date"], 0, t["id"], "sell", t))
+    events.sort(key=lambda x: (x[0], x[1], x[2]))  # on one day, sales come before purchases, as in the run
+    cash, log_rows = start_cash, []
+    for d, _, _, kind, t in events:
+        if kind == "buy":
+            amt = t["entry"] * 100 * t["qty"]
+            cash -= amt
+            what = "<b>Bought</b>"
+            why = f"{e(_setup(t))}. Estimated {t['pop'] * 100:.0f}% chance of profit."
+            price, tot = t["entry"], f"−${amt:,.0f}"
+        else:
+            amt = t["exit"] * 100 * t["qty"]
+            cash += amt
+            what = "<b>Sold</b>"
+            why = f"{e(t['exit_reason'])}. {money(t['pl'])} ({pct(t['exit'] / t['entry'] - 1)})"
+            price, tot = t["exit"], f"+${amt:,.0f}"
+        log_rows.append(f"<tr class='ev' data-a='{kind}' data-d='{d}' data-q='{e((t['ticker'] + ' ' + _label(t)).lower())}'>"
+                        f"<td class='l'>{nice(d)}<span class='badge new'>New</span></td><td class='l'>{what}</td><td class='l'>{link(t)}</td>"
+                        f"<td>{t['qty']}</td><td>${price:.2f}</td><td>{tot}</td><td>${cash:,.0f}</td><td class='l muted'>{why}</td></tr>")
+    log_rows.reverse()
+    bar = ("<div class='at-bar'><button type='button' class='btn ghost at-f on' data-f='all'>Everything</button>"
+           "<button type='button' class='btn ghost at-f' data-f='buy'>Bought</button>"
+           "<button type='button' class='btn ghost at-f' data-f='sell'>Sold</button>"
+           "<input id='at-q' type='search' placeholder='Search a ticker' aria-label='Search a ticker'>"
+           "<span class='n' id='at-count'></span></div>")
+    log_html = (bar + h["tbl"]("<th class='l'>Date</th><th class='l'>What</th><th class='l'>Position</th><th>Contracts</th><th>Price</th>"
+                               "<th>Money</th><th>Cash after</th><th class='l'>Why / result</th>", "".join(log_rows))
+                if log_rows else "<div class='empty'><b>No trades yet.</b><span>Every buy and sell will be listed here.</span></div>")
+
+    # ---- daily journal: one line per run
+    nb, ns = {}, {}
+    for t in trades:
+        nb[t["open_date"]] = nb.get(t["open_date"], 0) + 1
+        if t["status"] == "closed":
+            ns[t["close_date"]] = ns.get(t["close_date"], 0) + 1
+    jrows, prev = [], start_cash
+    days = []
+    for d, c, pv, eqv, b, n_open in eq:
+        jrows.append(f"<tr><td class='l'>{nice(d, True)}</td><td>{nb.get(d, 0)}</td><td>{ns.get(d, 0)}</td><td>{n_open}</td>"
+                     f"<td>${eqv:,.0f}</td><td>{money(eqv - prev)}</td><td>{pct(eqv / start_cash - 1)}</td>"
+                     f"<td>{pct(b / eq[0][4] - 1)}</td></tr>")
+        days.append([d, nb.get(d, 0), ns.get(d, 0), round(eqv, 2)])
+        prev = eqv
+    jrows.reverse()
+    journal_html = h["tbl"]("<th class='l'>Day</th><th>Bought</th><th>Sold</th><th>Open after</th><th>Account value</th><th>Change that day</th>"
+                            "<th>Total so far</th><th>" + e(cfg.get("benchmark", "SPY")) + " so far</th>", "".join(jrows[:120]))
+
+    # ---- hidden detail pages, one per trade
+    tpls = "".join(f"<template id='tpl-{t['id']}'>{_detail(t, marks[t['id']], cfg, h)}</template>" for t in trades)
+    data = json.dumps({"latest": d1[0], "start": start_cash, "days": days, "events": len(events)}).replace("</", "<\\/")
+    banner = ("<div class='at-new' id='at-new' hidden><span class='t' id='at-new-t'></span>"
+              "<button type='button' class='btn ghost' id='at-see'>See the log</button>"
+              "<button type='button' class='btn' id='at-ok'>Got it</button></div>")
+    return ("<div id='at-root'>" + CSS + banner
+            + sec("Auto trader", f"Starts with ${start_cash:,.0f} of pretend money and trades the radar's best short-term setups by itself. "
+                  f"Last updated {nice(d1[0])}.", tiles + chart + rules)
+            + sec("Open positions", "What it holds now and when it plans to sell. Click a name for the full story.", open_html)
+            + "<div id='at-log'>" + sec("Trade log", "Every buy and sell, newest first, with the cash left after each one.", log_html) + "</div>"
+            + sec("Daily journal", "One line for each day the trader ran.", journal_html)
+            + tpls + f"<script type='application/json' id='at-data'>{data}</script>"
+            + "<dialog id='at-dlg' class='at-dlg' aria-label='Trade details'></dialog>" + JS + "</div>")
