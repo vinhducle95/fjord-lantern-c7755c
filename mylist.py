@@ -52,6 +52,14 @@ CSS = """
 #ml-root .ml-f i:after{content:'';position:absolute;left:0;top:0;bottom:0;width:var(--w);background:var(--acc);border-radius:4px}
 #ml-root .ml-f span:last-child{text-align:right;color:var(--ink)}
 #ml-root .ml-hold{margin:0;font-size:13.5px;color:var(--muted)}
+#ml-root .ml-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#ml-root .ml-bar input,#ml-root .ml-bar select{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-width:0}
+#ml-root .ml-bar input{flex:1 1 200px}
+#ml-root .ml-pills{display:flex;gap:6px;flex-wrap:wrap}
+#ml-root .ml-pills button{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--soft);color:var(--ink);cursor:pointer}
+#ml-root .ml-pills button[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+#ml-root .ml-count{color:var(--muted);font-size:14px;margin:0 0 10px}
+#ml-root .ml-none{display:none}
 </style>
 """
 
@@ -78,6 +86,26 @@ R.querySelector('#ml-copy').onclick=function(){
   function fallback(){var a=document.createElement('textarea');a.value=txt;document.body.appendChild(a);a.select();try{document.execCommand('copy');ok()}catch(_){st.textContent='Could not copy. Select the list by hand: '+list.join(', ')}document.body.removeChild(a)}
 };
 draw();
+var G=R.querySelector('#ml-grid');
+if(G){
+  var cs=[].slice.call(G.children),fi=R.querySelector('#ml-find'),so=R.querySelector('#ml-sort'),pl=R.querySelector('#ml-pills'),ct=R.querySelector('#ml-count'),nn=R.querySelector('#ml-none'),flt='all';
+  function num(c,k){return parseFloat(c.getAttribute('data-'+k))||0}
+  var cmp={score:function(a,b){return num(b,'score')-num(a,'score')},t:function(a,b){return a.getAttribute('data-t')<b.getAttribute('data-t')?-1:1},
+    mom:function(a,b){return num(b,'mom')-num(a,'mom')},dd:function(a,b){return num(b,'dd')-num(a,'dd')},
+    setup:function(a,b){return (num(b,'setup')-num(a,'setup'))||(num(b,'score')-num(a,'score'))}};
+  function apply(){
+    var q=fi.value.trim().toLowerCase(),n=0;
+    cs.sort(cmp[so.value]);
+    cs.forEach(function(c){
+      var ok=(!q||c.getAttribute('data-q').indexOf(q)>-1)&&(flt==='all'||(flt==='setup'&&c.getAttribute('data-setup')==='1')||(flt==='held'&&c.getAttribute('data-held')==='1'));
+      c.style.display=ok?'':'none';if(ok)n++;G.appendChild(c)});
+    ct.textContent='Showing '+n+' of '+cs.length+' stocks';
+    nn.style.display=n?'none':'block'}
+  fi.addEventListener('input',apply);so.addEventListener('change',apply);
+  pl.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;flt=b.getAttribute('data-f');
+    [].forEach.call(pl.children,function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});apply()});
+  apply();
+}
 })();</script>
 """
 
@@ -118,7 +146,9 @@ def _card(t, r, n_all, rad_all, setup, held, h):
     bars = "".join(f"<div class='ml-f'><span>{c.capitalize()}</span><i style='--w:{max(float(r[c]), 0.04) * 100:.0f}%'></i>"
                    f"<span>{_word(float(r[c]))}</span></div>" for c in FACTORS)
     hold = f"<p class='ml-hold'>My trader holds: {e(held)}.</p>" if held else ""
-    return (f"<div class='ml-card'><div class='ml-h'><div><b>{e(t)}</b><span class='nm'>{e(nm)}{' · ' + e(sec) if sec else ''}</span></div>"
+    attrs = (f"data-t='{e(t)}' data-q='{e((t + ' ' + nm + ' ' + sec).lower())}' data-score='{float(r.score):.2f}' "
+             f"data-mom='{float(r.mom_6):.4f}' data-dd='{float(r.dd):.4f}' data-setup='{1 if setup is not None else 0}' data-held='{1 if held else 0}'")
+    return (f"<div class='ml-card' {attrs}><div class='ml-h'><div><b>{e(t)}</b><span class='nm'>{e(nm)}{' · ' + e(sec) if sec else ''}</span></div>"
             f"<div class='ml-px'>${r.price:,.2f}<br>{h['score_pill'](r.score)} {h['stars'](r.stars)}</div></div>"
             f"<p class='ml-verdict'>{verdict}</p>{bars}<p class='ml-setup'>{setup_html}</p>{hold}</div>")
 
@@ -149,7 +179,18 @@ def render(con, cfg, rad_all, custom, px_cols, h, my_setups, repo=None):
         cards = ("<div class='empty'><b>Your list is empty.</b><span>Type a ticker above, press Add, then save the list. "
                  "Each stock you add gets scored and explained here.</span></div>")
     elif cards:
-        cards = f"<div class='ml-grid'>{cards}</div>"
+        bar = ("<div class='ml-bar'><input id='ml-find' type='search' placeholder='Find a stock: ticker, name or sector' "
+               "aria-label='Find a stock' autocomplete='off'>"
+               "<select id='ml-sort' aria-label='Sort by'>"
+               "<option value='score'>Sort: highest score</option><option value='t'>Sort: ticker A to Z</option>"
+               "<option value='mom'>Sort: best 6-month move</option><option value='dd'>Sort: closest to 52-week high</option>"
+               "<option value='setup'>Sort: setup today first</option></select>"
+               "<div class='ml-pills' id='ml-pills'><button type='button' data-f='all' aria-pressed='true'>All</button>"
+               "<button type='button' data-f='setup' aria-pressed='false'>Setup today</button>"
+               "<button type='button' data-f='held' aria-pressed='false'>My trader holds</button></div></div>"
+               "<p class='ml-count' id='ml-count'></p>")
+        cards = (bar + f"<div class='ml-grid' id='ml-grid'>{cards}</div>"
+                 "<p class='note ml-none' id='ml-none'><b>No matches.</b> Clear the search or pick All.</p>")
     if miss:
         why = lambda t: ("it has less than a year of price history" if t in px_cols else "no price data was found, so check the symbol")
         cards += ("<p class='note'><b>Could not score:</b> " + "; ".join(f"{e(t)} ({why(t)})" for t in miss) + ".</p>")
