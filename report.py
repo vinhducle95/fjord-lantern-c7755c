@@ -7,6 +7,7 @@ from html import escape as e
 import pandas as pd
 
 import autotrade
+import mylist
 import paper
 import sdb
 import track
@@ -251,7 +252,7 @@ WATCH_SET = set()
 
 
 # --------------------------------------------------------------------------- page assembly
-def build(con, cfg, rad, px, plays, leap_list, day):
+def build(con, cfg, rad, px, plays, leap_list, day, mine=None):
     global WATCH_SET
     os.makedirs(OUT, exist_ok=True)
     bench = cfg.get("benchmark", "SPY")
@@ -424,7 +425,7 @@ def build(con, cfg, rad, px, plays, leap_list, day):
         gl += "</dl>"
     glossary_json = json.dumps({k: [lab, short] for _, k, lab, short, _m in GLOSSARY}, ensure_ascii=False).replace("</", "<\\/")
 
-    tabs = (("today", "Today"), ("trade", "Paper trading"), ("auto", "Auto trader"), ("radar", "Radar"), ("performance", "Performance"), ("positions", "Track record"))
+    tabs = (("today", "Today"), ("trade", "Paper trading"), ("auto", "Auto trader"), ("mine", "My list"), ("mtrade", "My trader"), ("radar", "Radar"), ("performance", "Performance"), ("positions", "Track record"))
     nav = "".join(f"<button type='button' class='tab' role='tab' data-tab='{k}' aria-controls='p-{k}'>{v}</button>" for k, v in tabs)
 
     p_today = (section("Short-term option ideas", "Bets that play out over the next few weeks. Each card says what has to happen for it to pay off.", plays_html) +
@@ -451,9 +452,14 @@ def build(con, cfg, rad, px, plays, leap_list, day):
               section("Backtest on past prices", "A replay of a simple version of the idea on history.", bt_html))
     p_auto = autotrade.render(con, cfg, day, dict(e=e, pct=pct, money=money, nice_date=nice_date, tbl=tbl,
                                                   section=section, line_chart=line_chart))
+    mine = mine or dict(rad_all=rad, custom=[], px_cols=set())
+    hh = dict(e=e, pct=pct, money=money, nice_date=nice_date, tbl=tbl, section=section, line_chart=line_chart,
+              score_pill=score_pill, stars=stars)
+    p_mine = mylist.render(con, cfg, mine["rad_all"], mine["custom"], mine["px_cols"], hh, autotrade.my_setups)
+    p_mtrade = autotrade.render(con, cfg, day, hh, ac=autotrade.MINE)
     p_trade = ("<div id='rh-root'><p class='rh-empty'>Loading the paper account. This needs JavaScript turned on.</p></div>")
     panels = "".join(f"<section class='panel' id='p-{k}' role='tabpanel' data-panel='{k}'>{c}</section>"
-                     for k, c in (("today", p_today), ("trade", p_trade), ("auto", p_auto), ("radar", p_radar), ("performance", p_perf), ("positions", p_pos)))
+                     for k, c in (("today", p_today), ("trade", p_trade), ("auto", p_auto), ("mine", p_mine), ("mtrade", p_mtrade), ("radar", p_radar), ("performance", p_perf), ("positions", p_pos)))
     pdata = json.dumps(paper.build_data(con, day, plays, leap_list), separators=(",", ":")).replace("</", "<\\/")
 
     page = (TEMPLATE.replace("__CSS__", CSS + paper.CSS).replace("__JS__", JS).replace("__PJS__", paper.JS).replace("__PDATA__", pdata).replace("__GLOSS__", glossary_json)
@@ -498,6 +504,8 @@ TEMPLATE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
       <li><b>Paper trading</b> is a practice account that looks like Robinhood. Set your own starting cash, buy and sell the ideas, and test different methods in the Strategy lab.</li>
       <li><b>Radar</b> ranks about 500 large US stocks. Sort, search, and use the stars for a quick shortlist.</li>
       <li><b>Auto trader</b> is a pretend account that trades the radar's best short-term setups by itself, with fixed exit rules, so you can watch how a hands-off method does.</li>
+      <li><b>My list</b> is where you add your own stocks. Each one gets the radar score and a plain-English read.</li>
+      <li><b>My trader</b> is a second pretend account like the Auto trader, but it trades only the stocks on your list.</li>
       <li><b>Performance</b> answers the honest question: do the rankings actually beat just owning the market?</li>
       <li><b>Track record</b> follows every idea the radar itself issued, with fixed pretend money, so you can see whether they worked.</li></ol>
       <p class="note">Nothing here places a trade or touches real money. The page only reports, and you decide what to do with it.</p></div>
