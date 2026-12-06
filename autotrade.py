@@ -8,6 +8,9 @@ Prices are the daily mid price of each contract. A buy pays half the bid/ask spr
 import datetime as dt
 import logging
 import math
+import re
+
+import pandas as pd
 
 import leaps
 import signals
@@ -42,8 +45,75 @@ DEFAULTS = dict(
 )
 
 
+class Acct:
+    """One paper account. The default one trades the whole radar; MINE trades only the stocks on the user's own list."""
+
+    def __init__(self, name, prefix, pre, title, lead, rules_extra, empty, defaults):
+        self.name, self.prefix, self.pre = name, prefix, pre
+        self.title, self.lead, self.rules_extra, self.empty, self.defaults = title, lead, rules_extra, empty, defaults
+
+    def q(self, sql):
+        if self.prefix == "auto":
+            return sql
+        return sql.replace("auto_trades", f"{self.prefix}_trades").replace("auto_equity", f"{self.prefix}_equity") \
+                  .replace("auto_marks", f"{self.prefix}_marks")
+
+
+AUTO = Acct("auto", "auto", "at", "Auto trader",
+            "trades the radar's best short-term setups by itself", "",
+            "<div class='empty'><b>It starts on the next run.</b><span>The first trades appear after the next weekday update.</span></div>", {})
+MINE = Acct("mine", "my", "mt", "My trader",
+            "trades only the stocks on your list, using three kinds of setups",
+            "On your stocks it looks for three kinds of setups: pullbacks inside an uptrend (calls), bounces inside a downtrend (puts), "
+            "and strong uptrends sitting near their 52-week high (calls). It then buys whichever contracts have the best estimated chance of "
+            "finishing in profit. ",
+            "<div class='empty'><b>Nothing to trade yet.</b><span>Add stocks on the My list tab. Trading starts on the first weekday update after "
+            "the list is saved.</span></div>",
+            dict(auto_new_per_day=3, auto_max_open=8))
+_CUR = AUTO
+
+
+def _use(ac):
+    global _CUR
+    _CUR = ac
+
+
 def K(cfg, key):
-    return cfg.get(key, DEFAULTS[key])
+    ac = _CUR
+    if ac.prefix != "auto" and f"{ac.prefix}_{key[5:]}" in cfg:
+        return cfg[f"{ac.prefix}_{key[5:]}"]
+    if key in ac.defaults:
+        return ac.defaults[key]
+    return cfg.get(key, DEFAULTS[key]) if ac.prefix == "auto" else DEFAULTS[key]
+
+
+class _C:
+    """Connection wrapper: sends this account's queries to its own tables."""
+
+    def __init__(self, con, ac):
+        self._c, self._ac = con, ac
+
+    def execute(self, sql, *a):
+        return self._c.execute(self._ac.q(sql), *a)
+
+    def executescript(self, sql):
+        return self._c.executescript(self._ac.q(sql))
+
+    def __getattr__(self, n):
+        return getattr(self._c, n)
+
+
+def my_setups(rad):
+    """The three setups used on the user's own list: uptrend pullbacks, downtrend bounces, and strong uptrends near their highs."""
+    base = signals.daily_setups(rad, 10)
+    r = rad
+    mom = r[(r.dist200 > 0) & (r.golden == 1) & (r.mom_6 > 0.10) & (r.dd > -0.10) & r.rsi.between(52, 72)
+            & r.dist_ema20.between(0, 0.06) & (r.score >= 50)].copy()
+    mom = mom[~mom.index.isin(base.index)]
+    mom["right"], mom["strength"] = "call", mom.mom_6
+    mom["reason"] = [f"Strong uptrend near its 52-week high (+{x.mom_6 * 100:.0f}% over 6 months), RSI {x.rsi:.0f}"
+                     for x in mom.itertuples()]
+    return pd.concat([base, mom.nlargest(10, "strength")]) if len(mom) else base
 
 
 def init(con):
@@ -89,8 +159,11 @@ def _mark(prov, cache, tr, S, day):
     return leaps.mid_price(row.iloc[0].to_dict())
 
 
-def run(con, prov, rad, px, cfg, day):
+def run(con, prov, rad, px, cfg, day, ac=None):
     """Run one day of the auto trader. Safe to call twice for the same day."""
+    ac = ac or AUTO
+    _use(ac)
+    con = _C(con, ac)
     init(con)
     if con.execute("SELECT 1 FROM auto_equity WHERE date=?", (day,)).fetchone():
         return
@@ -103,9 +176,9 @@ def run(con, prov, rad, px, cfg, day):
     cash = last[1] if last else float(K(cfg, "auto_start_cash"))
     import sdb
     if not last:
-        sdb.meta_set(con, "auto_start_day", day)
-        sdb.meta_set(con, "auto_bench_shares", K(cfg, "auto_start_cash") / bpx)
-    bshares = float(sdb.meta_get(con, "auto_bench_shares", K(cfg, "auto_start_cash") / bpx))
+        sdb.meta_set(con, ac.prefix + "_start_day", day)
+        sdb.meta_set(con, ac.prefix + "_bench_shares", K(cfg, "auto_start_cash") / bpx)
+    bshares = float(sdb.meta_get(con, ac.prefix + "_bench_shares", K(cfg, "auto_start_cash") / bpx))
 
     # ---- 1. mark open positions and apply the exit rules
     cache, closed = {}, 0
@@ -160,7 +233,7 @@ def run(con, prov, rad, px, cfg, day):
     pos_value = sum(r[0] * 100 * r[1] for r in con.execute("SELECT last, qty FROM auto_trades WHERE status='open'"))
     equity = cash + pos_value
     cands = []
-    setups = signals.daily_setups(rad, 10)
+    setups = signals.daily_setups(rad, 10) if ac is AUTO else my_setups(rad)
     # pullback setups come first; if fewer than the daily quota qualify, top-scoring stocks in an uptrend fill the gap
     extra = rad[(rad.dist200 > 0) & (rad.mom_6 > 0) & ~rad.index.isin(list(setups.index))].head(12).copy()
     extra["right"] = "call"
@@ -212,7 +285,7 @@ def run(con, prov, rad, px, cfg, day):
     con.execute("INSERT OR REPLACE INTO auto_equity VALUES(?,?,?,?,?,?)",
                 (day, cash, pos_value, cash + pos_value, bshares * bpx, n_open))
     con.commit()
-    log.info("auto trader %s: %d opened, %d closed, %d open, equity %.0f", day, opened, closed, n_open, cash + pos_value)
+    log.info(ac.title + " %s: %d opened, %d closed, %d open, equity %.0f", day, opened, closed, n_open, cash + pos_value)
 
 
 # ------------------------------------------------------------------------------------------------ report page
@@ -221,7 +294,8 @@ import json
 
 def _setup(t):
     r = t["reason"]
-    return "Downtrend bounce" if r.startswith("Downtrend") else "Uptrend pullback" if r.startswith("Uptrend") else "Top radar score"
+    return ("Downtrend bounce" if r.startswith("Downtrend") else "Uptrend pullback" if r.startswith("Uptrend")
+            else "Near 52-week high" if r.startswith("Strong uptrend") else "Top radar score")
 
 
 def _label(t):
@@ -292,7 +366,7 @@ $$('.at-f').forEach(function(b){b.onclick=function(){flt=b.dataset.f;$$('.at-f')
 q.oninput=apply;apply();
 /* trade detail */
 var dlg=document.getElementById('at-dlg');
-R.addEventListener('click',function(ev){var t=ev.target.closest('[data-t]');if(!t)return;var tpl=document.getElementById('tpl-'+t.dataset.t);if(!tpl)return;
+R.addEventListener('click',function(ev){var t=ev.target.closest('[data-t]');if(!t)return;var tpl=document.getElementById('at-tpl-'+t.dataset.t);if(!tpl)return;
   dlg.innerHTML='<div class="in"><button type="button" class="btn ghost x" id="at-x">Close</button>'+tpl.innerHTML+'</div>';
   if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')});
 dlg.addEventListener('click',function(ev){if(ev.target===dlg||ev.target.id==='at-x'){dlg.close?dlg.close():dlg.removeAttribute('open')}});
@@ -358,8 +432,11 @@ def _detail(t, pts, cfg, h):
             f"<table><thead><tr><th>Day</th><th>Worth</th><th>Change</th></tr></thead><tbody>{rows}</tbody></table>")
 
 
-def render(con, cfg, day, h):
+def render(con, cfg, day, h, ac=None):
     """HTML for the Auto trader tab. h = helper functions from report.py."""
+    ac = ac or AUTO
+    _use(ac)
+    con = _C(con, ac)
     init(con)
     e, pct, money, nice = h["e"], h["pct"], h["money"], h["nice_date"]
     start_cash = float(K(cfg, "auto_start_cash"))
@@ -368,7 +445,7 @@ def render(con, cfg, day, h):
     eq = con.execute("SELECT date, cash, positions, equity, bench, n_open FROM auto_equity ORDER BY date").fetchall()
     rules = (f"<details class='rules'><summary>The rules it follows</summary><div class='note'>Each weekday it opens up to "
              f"{K(cfg, 'auto_new_per_day')} new positions (never more than {K(cfg, 'auto_max_open')} open at once), about "
-             f"{K(cfg, 'auto_pct_per_trade') * 100:.0f}% of the account in each. It only looks at contracts that expire in "
+             f"{K(cfg, 'auto_pct_per_trade') * 100:.0f}% of the account in each. {ac.rules_extra}It only looks at contracts that expire in "
              f"{K(cfg, 'auto_min_days')} to {K(cfg, 'auto_max_days')} days, are liquid, and have a spread under "
              f"{K(cfg, 'auto_max_spread')}%, and it picks the ones with the best estimated chance of finishing in profit. It sells at "
              f"<b>+{K(cfg, 'auto_take_profit') * 100:.0f}%</b> (take profit), <b>−{K(cfg, 'auto_stop_loss') * 100:.0f}%</b> (stop loss), "
@@ -378,8 +455,7 @@ def render(con, cfg, day, h):
              f"not advice.</div></details>")
     sec = h["section"]
     if not eq:
-        return sec("Auto trader", f"Starts with ${start_cash:,.0f} of pretend money and trades the radar's best short-term setups by itself.",
-                   "<div class='empty'><b>It starts on the next run.</b><span>The first trades appear after the next weekday update.</span></div>" + rules)
+        return sec(ac.title, f"Starts with ${start_cash:,.0f} of pretend money and {ac.lead}.", ac.empty + rules)
     d0, d1 = eq[0], eq[-1]
     ret = d1[3] / start_cash - 1
     bret = d1[4] / eq[0][4] - 1
@@ -398,7 +474,7 @@ def render(con, cfg, day, h):
              f"<span class='sub'>{win_txt}</span></div>"
              f"<div class='tile'><span class='k'>Open positions</span><b class='v'>{len(openp)}</b>"
              f"<span class='sub'>{money(open_pl)} on paper. Cash left: ${d1[1]:,.0f}</span></div></div>")
-    chart = h["line_chart"]([(nice(d), eqv, b) for d, _, _, eqv, b, _ in eq], ("Auto trader", cfg.get("benchmark", "SPY")), "${:,.0f}")
+    chart = h["line_chart"]([(nice(d), eqv, b) for d, _, _, eqv, b, _ in eq], (ac.title, cfg.get("benchmark", "SPY")), "${:,.0f}")
 
     # ---- price history per trade, for the detail view
     marks = {}
@@ -477,16 +553,18 @@ def render(con, cfg, day, h):
                             "<th>Total so far</th><th>" + e(cfg.get("benchmark", "SPY")) + " so far</th>", "".join(jrows[:120]))
 
     # ---- hidden detail pages, one per trade
-    tpls = "".join(f"<template id='tpl-{t['id']}'>{_detail(t, marks[t['id']], cfg, h)}</template>" for t in trades)
+    tpls = "".join(f"<template id='at-tpl-{t['id']}'>{_detail(t, marks[t['id']], cfg, h)}</template>" for t in trades)
     data = json.dumps({"latest": d1[0], "start": start_cash, "days": days, "events": len(events)}).replace("</", "<\\/")
     banner = ("<div class='at-new' id='at-new' hidden><span class='t' id='at-new-t'></span>"
               "<button type='button' class='btn ghost' id='at-see'>See the log</button>"
               "<button type='button' class='btn' id='at-ok'>Got it</button></div>")
-    return ("<div id='at-root'>" + CSS + banner
-            + sec("Auto trader", f"Starts with ${start_cash:,.0f} of pretend money and trades the radar's best short-term setups by itself. "
+    html = ("<div id='at-root'>" + CSS + banner
+            + sec(ac.title, f"Starts with ${start_cash:,.0f} of pretend money and {ac.lead}. "
                   f"Last updated {nice(d1[0])}.", tiles + chart + rules)
             + sec("Open positions", "What it holds now and when it plans to sell. Click a name for the full story.", open_html)
             + "<div id='at-log'>" + sec("Trade log", "Every buy and sell, newest first, with the cash left after each one.", log_html) + "</div>"
             + sec("Daily journal", "One line for each day the trader ran.", journal_html)
             + tpls + f"<script type='application/json' id='at-data'>{data}</script>"
             + "<dialog id='at-dlg' class='at-dlg' aria-label='Trade details'></dialog>" + JS + "</div>")
+    html = html.replace("sr-auto-seen", f"sr-{ac.name}-seen")
+    return html if ac.pre == "at" else re.sub(r"(?<=[#.'\" ])at-(?=[a-z])", ac.pre + "-", html)
