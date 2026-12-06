@@ -1,0 +1,1 @@
+# My list. One ticker per line, or separated by commas.
