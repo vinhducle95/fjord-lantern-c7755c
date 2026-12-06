@@ -342,7 +342,7 @@ def build(con, cfg, rad, px, plays, leap_list, day):
     total_pl = sum(s["pl"] for s in (sd, sl_) if s)
 
     # ---- performance
-    pr = con.execute("SELECT date, value, bench FROM portfolio WHERE name='radar_top' ORDER BY date").fetchall()
+    pr = con.execute("SELECT date, value, bench FROM portfolio WHERE name='radar_top' AND value IS NOT NULL AND bench IS NOT NULL ORDER BY date").fetchall()
     topn = cfg.get("portfolio_top_n", 10)
     if pr:
         hold = json.loads(con.execute("SELECT holdings FROM portfolio WHERE name='radar_top' ORDER BY date DESC LIMIT 1").fetchone()[0])
