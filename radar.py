@@ -148,6 +148,11 @@ def run_once():
         paper.mark_all(con, prov, day, px, cfg)
     except Exception:
         log.error("paper tracking failed (the rest of the run is fine):\n%s", traceback.format_exc())
+    try:
+        import autotrade
+        autotrade.run(con, prov, rad, px, cfg, day)
+    except Exception:
+        log.error("auto trader failed (the rest of the run is fine):\n%s", traceback.format_exc())
     opened = track.monthly_leaps(con, prov, day, [x for x in lp if x["target"] >= 0.7], cfg)
     val, bval = track.run_portfolio(con, day, px, rad, cfg, bench)
     log.info("day %s: %d ranked, %d plays, %d LEAP ideas, %d LEAPs opened, %d ideas closed, portfolio %.0f vs %s %.0f",
