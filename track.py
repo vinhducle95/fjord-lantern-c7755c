@@ -136,8 +136,13 @@ def run_portfolio(con, day, px, rad, cfg, bench):
         hold = json.loads(last[3])
         value = sum(sh * p[t] for t, sh in hold.items() if t in p and pd.notna(p[t]))
         bshares = sdb.meta_get(con, "bench_shares")
-    if last is None or last[0][:7] != day[:7]:
-        top = [t for t in rad.index if t != bench][:cfg.get("portfolio_top_n", 10)]
+    broken = not (value == value and value > 0)  # NaN or zero: an earlier bad price poisoned the holdings
+    if broken and last is not None:
+        good = con.execute("SELECT value FROM portfolio WHERE name=? AND value IS NOT NULL AND value > 0 "
+                           "ORDER BY date DESC LIMIT 1", (name,)).fetchone()
+        value = good[0] if good else start
+    if last is None or broken or last[0][:7] != day[:7]:
+        top = [t for t in rad.index if t != bench and t in p and pd.notna(p[t]) and p[t] > 0][:cfg.get("portfolio_top_n", 10)]
         hold = {t: value / len(top) / p[t] for t in top}
         sdb.meta_set(con, "portfolio_rebalanced", day)
     con.execute("INSERT OR REPLACE INTO portfolio VALUES(?,?,?,?,?)",
