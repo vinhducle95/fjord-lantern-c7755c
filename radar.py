@@ -131,7 +131,8 @@ def run_once():
     tickers = list(uni) + [bench, "QQQ"]
     log.info("downloading %d tickers", len(tickers))
     px = prov.prices(tickers, cfg.get("history_period", "3y"))
-    px = px.dropna(axis=1, thresh=int(len(px) * 0.5))
+    # keep the user's own tickers even if they are new listings with a short history
+    px = px[[c for c in px.columns if c in custom or px[c].notna().sum() >= len(px) * 0.5]]
     if px.empty or bench not in px.columns:
         raise RuntimeError("no price data")
     first = sdb.meta_get(con, "prices_loaded") is None
