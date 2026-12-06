@@ -14,6 +14,7 @@ import traceback
 import pandas as pd
 
 import leaps
+import mylist
 import provider
 import sdb
 import signals
@@ -56,7 +57,7 @@ def universe(con, prov, cfg):
 def update_fundamentals(con, prov, cfg, pf):
     have = {t: (u, json.loads(d)) for t, u, d in con.execute("SELECT ticker, updated, data FROM fundamentals")}
     cutoff = (dt.date.today() - dt.timedelta(days=cfg.get("fundamentals_max_age_days", 7))).isoformat()
-    order = list(cfg.get("watchlist", [])) + list(pf.sort_values("mom_12_1", ascending=False).index)
+    order = list(cfg.get("watchlist", [])) + list(cfg.get("_custom", [])) + list(pf.sort_values("mom_12_1", ascending=False).index)
     todo = [t for t in dict.fromkeys(order) if t in pf.index and (t not in have or have[t][0] < cutoff)]
     n = 0
     for t in todo[: cfg.get("fundamentals_per_run", 120)]:
@@ -122,6 +123,11 @@ def run_once():
     prov = provider.get_provider()
     bench = cfg.get("benchmark", "SPY")
     uni = universe(con, prov, cfg)
+    custom = mylist.load()
+    cfg["_custom"] = custom
+    base_keys = set(uni)
+    for t in custom:
+        uni.setdefault(t, {"name": t, "sector": ""})
     tickers = list(uni) + [bench, "QQQ"]
     log.info("downloading %d tickers", len(tickers))
     px = prov.prices(tickers, cfg.get("history_period", "3y"))
@@ -134,7 +140,8 @@ def run_once():
     day = px.index[-1].strftime("%Y-%m-%d")
     pf = signals.price_factors(px.drop(columns=[c for c in (bench, "QQQ") if c in px.columns]))
     fund = update_fundamentals(con, prov, cfg, pf)
-    rad = signals.radar_score(pf, fund, cfg["weights"])
+    rad_all = signals.radar_score(pf, fund, cfg["weights"])
+    rad = rad_all.drop(index=[t for t in custom if t not in base_keys and t in rad_all.index])
     for t in rad.index:
         if t in uni:
             rad.loc[t, "sector"] = rad.loc[t].get("sector") if pd.notna(rad.loc[t].get("sector")) else uni[t].get("sector")
@@ -153,12 +160,18 @@ def run_once():
         autotrade.run(con, prov, rad, px, cfg, day)
     except Exception:
         log.error("auto trader failed (the rest of the run is fine):\n%s", traceback.format_exc())
+    if custom:
+        try:
+            import autotrade
+            autotrade.run(con, prov, rad_all[rad_all.index.isin(custom)], px, cfg, day, ac=autotrade.MINE)
+        except Exception:
+            log.error("my trader failed (the rest of the run is fine):\n%s", traceback.format_exc())
     opened = track.monthly_leaps(con, prov, day, [x for x in lp if x["target"] >= 0.7], cfg)
     val, bval = track.run_portfolio(con, day, px, rad, cfg, bench)
     log.info("day %s: %d ranked, %d plays, %d LEAP ideas, %d LEAPs opened, %d ideas closed, portfolio %.0f vs %s %.0f",
              day, len(rad), len(plays), len(lp), opened, closed, val, bench, bval)
     import report
-    report.build(con, cfg, rad, px, plays, lp, day)
+    report.build(con, cfg, rad, px, plays, lp, day, mine=dict(rad_all=rad_all, custom=custom, px_cols=set(px.columns)))
     with open(os.path.join(HERE, "data", "status.json"), "w") as f:
         json.dump({"updated": sdb.now_str(), "day": day, "ranked": len(rad), "plays": len(plays), "leaps": len(lp)}, f)
     return 0
