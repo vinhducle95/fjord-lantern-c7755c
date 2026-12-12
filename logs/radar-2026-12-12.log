@@ -1,0 +1,21 @@
+2026-12-12 03:21:34,111 INFO downloading 529 tickers
+2026-12-12 03:21:54,203 INFO fundamentals: 0 refreshed, 520 on file, 0 still missing
+2026-12-12 03:21:55,361 WARNING daily MTD failed: cannot convert float NaN to integer
+2026-12-12 03:21:55,953 INFO daily plays: 7 setups, 1 with a liquid contract
+2026-12-12 03:21:56,056 WARNING LEAP MU failed: cannot convert float NaN to integer
+2026-12-12 03:21:56,452 WARNING LEAP MPC failed: cannot convert float NaN to integer
+2026-12-12 03:21:56,479 WARNING LEAP MPC failed: cannot convert float NaN to integer
+2026-12-12 03:21:57,307 WARNING LEAP LLY failed: cannot convert float NaN to integer
+2026-12-12 03:21:57,335 WARNING LEAP LLY failed: cannot convert float NaN to integer
+2026-12-12 03:21:58,729 WARNING LEAP AAPL failed: cannot convert float NaN to integer
+2026-12-12 03:21:58,754 WARNING LEAP AAPL failed: cannot convert float NaN to integer
+2026-12-12 03:21:59,244 WARNING LEAP GOOGL failed: cannot convert float NaN to integer
+2026-12-12 03:21:59,273 WARNING LEAP GOOGL failed: cannot convert float NaN to integer
+2026-12-12 03:21:59,376 WARNING LEAP META failed: cannot convert float NaN to integer
+2026-12-12 03:21:59,402 WARNING LEAP META failed: cannot convert float NaN to integer
+2026-12-12 03:21:59,502 WARNING LEAP TSLA failed: cannot convert float NaN to integer
+2026-12-12 03:21:59,529 WARNING LEAP TSLA failed: cannot convert float NaN to integer
+2026-12-12 03:22:05,150 INFO paper: 143 contracts marked, 0 not found in the chain
+2026-12-12 03:22:06,613 INFO Auto trader 2026-12-11: 0 opened, 0 closed, 0 open, equity 9983
+2026-12-12 03:22:07,111 INFO My trader 2026-12-11: 0 opened, 0 closed, 2 open, equity 9026
+2026-12-12 03:22:07,130 INFO day 2026-12-11: 497 ranked, 1 plays, 40 LEAP ideas, 0 LEAPs opened, 1 ideas closed, portfolio 8778 vs SPY 9684
