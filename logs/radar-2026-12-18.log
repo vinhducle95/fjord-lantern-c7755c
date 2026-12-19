@@ -1,0 +1,24 @@
+2026-12-18 16:49:27,315 INFO downloading 529 tickers
+2026-12-18 16:49:51,501 INFO fundamentals: 40 refreshed, 522 on file, 0 still missing
+2026-12-18 16:49:53,169 WARNING daily FSLR failed: cannot convert float NaN to integer
+2026-12-18 16:49:53,169 INFO daily plays: 7 setups, 1 with a liquid contract
+2026-12-18 16:49:53,503 WARNING LEAP MPC failed: cannot convert float NaN to integer
+2026-12-18 16:49:53,533 WARNING LEAP MPC failed: cannot convert float NaN to integer
+2026-12-18 16:49:55,317 WARNING LEAP MU failed: cannot convert float NaN to integer
+2026-12-18 16:49:55,984 WARNING LEAP REGN failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,114 WARNING LEAP AAPL failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,145 WARNING LEAP AAPL failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,688 WARNING LEAP GOOGL failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,718 WARNING LEAP GOOGL failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,822 WARNING LEAP META failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,852 WARNING LEAP META failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,960 WARNING LEAP TSLA failed: cannot convert float NaN to integer
+2026-12-18 16:49:56,991 WARNING LEAP TSLA failed: cannot convert float NaN to integer
+2026-12-18 16:50:03,682 INFO paper: 201 contracts marked, 0 not found in the chain
+2026-12-18 16:50:04,748 WARNING auto: MTD failed: cannot convert float NaN to integer
+2026-12-18 16:50:05,557 WARNING auto: LRCX failed: cannot convert float NaN to integer
+2026-12-18 16:50:05,559 INFO Auto trader 2026-12-18: 1 opened, 0 closed, 1 open, equity 9468
+2026-12-18 16:50:05,927 WARNING auto: MSFT failed: cannot convert float NaN to integer
+2026-12-18 16:50:06,459 WARNING auto: TSM failed: cannot convert float NaN to integer
+2026-12-18 16:50:06,590 INFO My trader 2026-12-18: 2 opened, 1 closed, 4 open, equity 9712
+2026-12-18 16:50:06,591 INFO day 2026-12-18: 499 ranked, 1 plays, 42 LEAP ideas, 0 LEAPs opened, 1 ideas closed, portfolio 8900 vs SPY 9987
