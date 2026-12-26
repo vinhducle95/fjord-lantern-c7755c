@@ -1,0 +1,7 @@
+2026-12-25 17:29:22,331 INFO downloading 529 tickers
+2026-12-25 17:29:54,818 INFO fundamentals: 120 refreshed, 524 on file, 0 still missing
+2026-12-25 17:29:56,283 INFO daily plays: 7 setups, 2 with a liquid contract
+2026-12-25 17:29:59,241 WARNING LEAP MSFT failed: cannot convert float NaN to integer
+2026-12-25 17:29:59,271 WARNING LEAP MSFT failed: cannot convert float NaN to integer
+2026-12-25 17:30:00,424 INFO paper: 0 contracts marked, 0 not found in the chain
+2026-12-25 17:30:00,434 INFO day 2026-12-24: 499 ranked, 2 plays, 53 LEAP ideas, 0 LEAPs opened, 0 ideas closed, portfolio 8900 vs SPY 10164
